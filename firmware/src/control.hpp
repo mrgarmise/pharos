@@ -170,7 +170,7 @@ public:
         };
         result[0]=mix(ambient*(1-cool),1-cool);
         result[1]=mix(ambient*cool*(587.f/933),cool);
-        result[2]=analogCode(drive(Beacon),128); result[3]=analogCode(drive(Ember),32);
+        result[2]=analogCode(drive(Beacon),128); result[3]=analogCode(drive(Ember),128);
         return result;
     }
 };
@@ -180,7 +180,7 @@ inline Codes ramp(Codes old,const Codes &target) {
     for (size_t i=0;i<4;++i) {
         int delta=int(target[i])-old[i];
         int value=old[i]+bound(delta,-120,120);
-        int floor=i==3?32:128;
+        const int floor=128;
         old[i]=value && value<floor?(target[i]?floor:0):value;
     }
     return old;

@@ -2,34 +2,56 @@
 #include "control.hpp"
 
 namespace pharos {
-// All methods execute on one control task. A broken bus opens the hardware
-// gate before another write. Rearm requires a physical acknowledgement.
 template<class Hardware> class Driver {
+    enum class Phase { Open, Settling, Running };
     Hardware &hw;
+    Phase phase = Phase::Open;
     Codes written{};
-    bool enabled=false,proved=false;
-public:
-    explicit Driver(Hardware &hardware):hw(hardware){}
-    bool reset() {
-        hw.gate(false);enabled=false;written={};proved=hw.writeAndRead(written);
-        return proved;
+    uint32_t closedAt = 0;
+    bool zeroVerified = false;
+
+    bool fail(Control &ctl) {
+        hw.gate(false);
+        phase = Phase::Open;
+        zeroVerified = false;
+        ctl.trip(Bus);
+        return false;
     }
-    bool update(Control &ctl,bool audit) {
-        if (!ctl.master || ctl.fault!=Healthy) {
-            if ((enabled || !proved || audit) && !reset()) {ctl.trip(Bus);return false;}
+public:
+    explicit Driver(Hardware &hardware) : hw(hardware) {}
+    bool reset() {
+        hw.gate(false);
+        phase = Phase::Open;
+        written = {};
+        zeroVerified = hw.writeAndRead(written);
+        return zeroVerified;
+    }
+    bool update(Control &ctl, bool audit, uint32_t now) {
+        const Codes target = ctl.target();
+        if (target == Codes{}) {
+            if ((phase != Phase::Open || !zeroVerified || audit) && !reset())
+                return fail(ctl);
             return true;
         }
-        Codes next=ramp(written,ctl.target());
-        if (next!=written || audit || !proved) {
-            if (!hw.writeAndRead(next)) {
-                hw.gate(false);enabled=false;proved=false;ctl.trip(Bus);return false;
-            }
-            proved=true;written=next;
+        if (phase == Phase::Open) {
+            if (!reset()) return fail(ctl);
+            hw.gate(true);
+            phase = Phase::Settling;
+            closedAt = now;
+            return true;
         }
-        const bool light=written!=Codes{};
-        if (enabled!=light) {hw.gate(light);enabled=light;}
+        if (phase == Phase::Settling) {
+            if (now - closedAt < 50) return true;
+            phase = Phase::Running;
+        }
+        const Codes next = ramp(written, target);
+        if (next != written || audit) {
+            if (!hw.writeAndRead(next)) return fail(ctl);
+            written = next;
+        }
         return true;
     }
-    const Codes &codes() const {return written;}
+    bool isOpen() const { return phase == Phase::Open; }
+    const Codes &codes() const { return written; }
 };
 }
